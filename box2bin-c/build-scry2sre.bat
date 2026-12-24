@@ -1,0 +1,1 @@
+gcc -o .\bin\scry2sre.exe .\src\scry2sre.c
