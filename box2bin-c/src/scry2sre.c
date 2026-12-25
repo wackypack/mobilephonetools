@@ -6,88 +6,58 @@
 #include <windows.h>
 
 #define KEY_CHECK_COUNT 2048
+#define FORCE_MOST_LIKELY 0
 
-int valid_bytes[19] = {48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 83, 13, 10};
+int valid_bytes[20] = {48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 83, 13, 10, 32};
 
 int key[19];
 
-int bofsRange;
+int checkCt;
 int tv;
 int tb;
 int to;
 
+int ml;
+int mlc;
+
 int checkByte;
 
+unsigned char *ScryBuffer;
+unsigned char *OutBuffer;
+		
+char openPath[MAX_PATH];
+char outPath[MAX_PATH];
 
 int verifyValid(int byte) {
-	int match = 0;
-	int tt = 0;
-	int verify = 1;
-	while (verify) {
-		if (valid_bytes[tt] == byte) {
-			verify = 0;
-			match = 1;
-		}
-		else if (tt >= 19) {
-			verify = 0;
-			match = 0;
-		} else tt ++;
-	}
-	return match;
+	int tt;
+	for (tt = 0; ((valid_bytes[tt] != byte) && (tt < 20)); tt++);
+	if (tt < 20) return 1;
+	else return 0;
 }
 
 void StripExt(char * inStr) {
-	int check = 1;
-	int dp = strlen(inStr);
-	while (check) {
-		if (!strncmp(inStr+dp, ".", 1) || dp == 0) {
-			check = 0;
-		} else dp --;
-	}
-	if (dp != 0)
-		inStr[dp] = '\0';
+	int dp;
+	for (dp = strlen(inStr); ((strncmp(inStr+dp, ".", 1)) && (dp > 0)); dp--);
+	if (dp != 0) inStr[dp] = '\0';
 }
-		
 
 int main(int argc, char *argv[]) {
-	printf("scry2sre v2.0c - Floomatic Labs 2026\n");
+	printf("scry2sre v2.0d - Floomatic Labs 2026\n");
 	if (argc == 2) {
-		unsigned char *ScryBuffer;
-		unsigned char *OutBuffer;
-		
-		char openPath[MAX_PATH];
-		char outPath[MAX_PATH];
-		
-		char origFile[MAX_PATH];
-		char outFile[MAX_PATH];
-		
 		if (strncmp(argv[1]+1, ":", 1)) {	// check if the inpath starts with a drive letter.
 			DWORD dwRet;
-		
 			dwRet = GetCurrentDirectory(MAX_PATH, openPath);
-			if (dwRet == 0) {
+			if (!dwRet) {
 				printf("Current Working Directory not found, please give a global path, e.g. C:\\path\\to\\file.scry\n");
 				exit(1);
 			}
-			
-			strcpy(origFile, argv[1]);					// origFile: input file from argv
-			strcpy(outFile, origFile);					// use origFile as basis for outFile.
-			StripExt(outFile);							// remove original file extension...
-			strcat(outFile, ".sre");					// and replace with .sre, voila
-			
-			strcpy(outPath, openPath);					// outPath starts with openPath, in this case, cwd.
-			strcat(outPath, "\\");						// we need a backslash
-			strcat(outPath, outFile);					// final result: outPath = cwd \ outFile
-		
-			strcat(openPath, "\\");						// use cwd string as open path as we don't need it any more
-			strcat(openPath, origFile);					// final result: openPath = cwd \ origFile
-		} else {
-			strcpy(openPath, argv[1]);					// use argv path as openPath, since already specified.
-			strcpy(outPath, argv[1]);					// ditto for outPath.
-			StripExt(outPath);							// remove original file exte... okay we get it lol
-			strcat(outPath, ".sre");
+			strcpy(openPath, "\\");
 		}
 		
+		strcpy(openPath, argv[1]);
+		strcpy(outPath, openPath);
+		StripExt(outPath);
+		strcat(outPath, ".sre");
 		
 		FILE * scryPtr = fopen(openPath, "rb");
 		if (scryPtr == NULL) {
@@ -110,18 +80,27 @@ int main(int argc, char *argv[]) {
 		// things!!! NOW!!!
 		
 		for (int p = 0; p < 19; p++) {
-			printf("Deciphering key %d of 19...", p+1);
+			printf("Key %02d / 18...", p);
 			tv = 0;
 			tb = 0;
 			to = 0;
-			bofsRange = min(floor((dataSize-p)/19), KEY_CHECK_COUNT);
+			ml = -1;
+			mlc = 0;
+			checkCt = min(floor((dataSize-p)/19), KEY_CHECK_COUNT);
 			checkByte = 1;
 			while (checkByte) {
 				to = 0;
-				while ((to < bofsRange) && (tv <= 255)) {
+				while ((to < checkCt) && (tv <= 255)) {
 					tb = (ScryBuffer[to*19+p] ^ tv);
 					if (verifyValid(tb)) to += 1;
 					else {
+						if (to > mlc) {
+							mlc = to;
+							ml = tv;
+						}
+						//if (p == 16) {
+						//	printf("0x%02x fail at 0x%08x (got 0x%02x from 0x%02x)\n", tv, to*19+p, ScryBuffer[to*19+p]^tv, ScryBuffer[to*19+p]);
+						//}
 						to = 0;
 						tv += 1;
 					}
@@ -129,17 +108,21 @@ int main(int argc, char *argv[]) {
 				checkByte = 0;
 			}
 			if (tv > 255) {
-				printf("Decryption failed!\nAre you sure the source file is an encrypted S-Record...? :o");
-				exit(1);
+				//printf("Decryption failed!\nAre you sure the source file is an encrypted S-Record...? :o");
+				if (!FORCE_MOST_LIKELY) {
+					printf("Decryption failed!\nTried 0x%02x, failed at address 0x%08x (got 0x%02x from 0x%02x)", ml, mlc*19+p, ScryBuffer[mlc*19+p]^ml, ScryBuffer[mlc*19+p]);
+					exit(1);
+				} else {
+					tv = ml;
+					printf("NO EXACT MATCH! Most likely ");
+				}
 			}
 			key[p] = tv;
-			printf("%d\n", tv);
+			printf("0x%02x\n", tv);
 		}
 		
-		for (int b = 0; b < dataSize; b++) {
+		for (int b = 0; b < dataSize; b++) 
 			OutBuffer[b] = (ScryBuffer[b] ^ key[b%19]);
-		}
-		
 		
 		FILE * outPtr = fopen(outPath, "wb");
 		fwrite(OutBuffer, 1, dataSize, outPtr);
